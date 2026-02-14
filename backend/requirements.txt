@@ -1,0 +1,7 @@
+fastapi
+uvicorn[standard]
+google-genai
+faiss-cpu
+pandas
+numpy
+python-dotenv
