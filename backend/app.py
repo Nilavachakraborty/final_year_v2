@@ -1,78 +1,75 @@
-from typing import Dict, List, Optional
 
+from typing import List, Optional
 from fastapi import FastAPI
+from pydantic import BaseModel
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
 
-from rag_utils import load_index, answer_with_rag
+from rag_utils import load_index, answer_with_rag, answer_with_zero_shot
 
-# Load FAISS index and docs once, at startup
-faiss_index, docs = load_index(index_dir="index")
+faiss_index, docs = load_index()
 
-# 🔴 THIS is the object uvicorn looks for: app
-app = FastAPI(
-    title="College Placement Chatbot",
-    description="RAG-based chatbot for college placements using Gemini",
-    version="1.0.0",
-)
+app = FastAPI()
 
-# CORS for local frontend
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # for dev only
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Serve the frontend static files
 app.mount("/static", StaticFiles(directory="../frontend"), name="static")
 
 
 @app.get("/")
-def read_root():
-    # Serve the main HTML file
+def home():
     return FileResponse("../frontend/index.html")
 
 
 class ChatRequest(BaseModel):
-    question: str
+    question:str
+    mode:str="rag"
 
 
 class SourceItem(BaseModel):
-    year: Optional[str] = None
-    department: Optional[str] = None
-    company: Optional[str] = None
-    score: Optional[float] = None
+    year:Optional[str]=None
+    department:Optional[str]=None
+    company:Optional[str]=None
+    score:Optional[float]=None
 
 
 class ChatResponse(BaseModel):
-    answer: str
-    sources: List[SourceItem]
+    answer:str
+    sources:List[SourceItem]
 
 
-@app.post("/api/chat", response_model=ChatResponse)
-def chat(request: ChatRequest):
-    """
-    Main chat endpoint: receives a question, returns RAG-based answer.
-    """
-    result = answer_with_rag(
-        question=request.question,
-        faiss_index=faiss_index,
-        docs=docs,
-        k=5,
-    )
+@app.post("/api/chat",response_model=ChatResponse)
+def chat(req:ChatRequest):
 
-    sources = [
+    if req.mode=="zero":
+        result=answer_with_zero_shot(req.question)
+    else:
+        result=answer_with_rag(req.question,faiss_index,docs)
+
+    sources=[
         SourceItem(
             year=s.get("year"),
             department=s.get("department"),
             company=s.get("company"),
-            score=s.get("score"),
+            score=s.get("score")
         )
-        for s in result["sources"]
+        for s in result.get("sources",[])
     ]
+    print(result)
 
-    return ChatResponse(answer=result["answer"], sources=sources)
+    return ChatResponse(
+        answer=result["answer"],
+        sources=sources
+    )
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="127.0.0.1", port=8000)

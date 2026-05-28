@@ -1,67 +1,56 @@
-const messagesDiv = document.getElementById("messages");
 const form = document.getElementById("chat-form");
 const input = document.getElementById("user-input");
+const messages = document.getElementById("messages");
+const modeSelect = document.getElementById("mode");
 
-function addMessage(text, sender = "user") {
-  const msg = document.createElement("div");
-  msg.classList.add("message", sender);
-  msg.textContent = text;
-  messagesDiv.appendChild(msg);
-  messagesDiv.scrollTop = messagesDiv.scrollHeight;
-}
+form.addEventListener("submit", async (e) => {
+    e.preventDefault();
 
-async function sendQuestion(question) {
-  addMessage(question, "user");
-  input.value = "";
+    const question = input.value.trim();
 
-  // Show typing indicator
-  const loadingMsg = document.createElement("div");
-  loadingMsg.classList.add("message", "bot", "loading");
-  loadingMsg.textContent = "Thinking...";
-  messagesDiv.appendChild(loadingMsg);
-  messagesDiv.scrollTop = messagesDiv.scrollHeight;
+    if (!question) return;
 
-  try {
-    const res = await fetch("/api/chat", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ question }),
-    });
+    // show user message
+    messages.innerHTML += `
+        <div>
+            <strong>You:</strong> ${question}
+        </div>
+    `;
 
-    const data = await res.json();
-    loadingMsg.remove();
+    input.value = "";
 
-    addMessage(data.answer, "bot");
+    try {
+        const response = await fetch("http://127.0.0.1:8000/api/chat", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+                question: question,
+                mode: modeSelect.value
+            })
+        });
 
-    // Optional: show small debug sources at bottom
-    if (data.sources && data.sources.length > 0) {
-      const srcText = data.sources
-        .map(
-          (s, idx) =>
-            `${idx + 1}. ${s.year || ""} ${s.department || ""} - ${
-              s.company || ""
-            }`
-        )
-        .join("\n");
+        const data = await response.json();
 
-      const srcMsg = document.createElement("div");
-      srcMsg.classList.add("message", "bot", "sources");
-      srcMsg.textContent = "Sources:\n" + srcText;
-      messagesDiv.appendChild(srcMsg);
-      messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        console.log("API RESPONSE:", data);
+
+        // show bot reply
+        messages.innerHTML += `
+            <div>
+                <strong>Bot:</strong> ${data.answer}
+            </div>
+        `;
+
+    } catch (error) {
+        console.error(error);
+
+        messages.innerHTML += `
+            <div style="color:red;">
+                <strong>Error:</strong> Could not connect to backend.
+            </div>
+        `;
     }
-  } catch (err) {
-    console.error(err);
-    loadingMsg.remove();
-    addMessage("Error: Unable to contact the server.", "bot");
-  }
-}
 
-form.addEventListener("submit", (e) => {
-  e.preventDefault();
-  const text = input.value.trim();
-  if (!text) return;
-  sendQuestion(text);
+    messages.scrollTop = messages.scrollHeight;
 });

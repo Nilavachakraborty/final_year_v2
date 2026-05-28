@@ -1,112 +1,72 @@
 import os
-import glob
-import re
+import pickle
 import pandas as pd
-
-from rag_utils import row_to_doc, embed_texts, build_faiss_index, save_index
-
-DATA_DIR = "data"
-
-
-def safe_get(row, keys):
-    """
-    Try multiple possible column names and return the first value that exists.
-    Used for year / department / company metadata.
-    """
-    for k in keys:
-        if k in row:
-            return row[k]
-    return None
+import faiss
+import numpy as np
+from sklearn.feature_extraction.text import TfidfVectorizer
 
 
-def extract_year_from_filename(filename: str):
-    """
-    Extract a 4-digit year from a file name like 'placement_2024.csv'.
-    Works for 2023, 2024, 2025, etc.
-    """
-    m = re.search(r"(20\d{2})", filename)
-    return m.group(1) if m else None
+# ---------------- LOAD CSV FILES ----------------
+
+files = [
+    "data/placement_2023.csv",
+    "data/placement_2024.csv",
+    "data/placement_2025.csv"
+]
+
+all_docs = []
+
+for file in files:
+    df = pd.read_csv(file)
+
+    for _, row in df.iterrows():
+
+        text = " | ".join(
+            [f"{col}: {row[col]}" for col in df.columns]
+        )
+
+        all_docs.append({
+            "text": text,
+            "year": str(row.get("Academic Year", "")),
+            "department": str(row.get("Department", "")),
+            "company": str(row.get("Company", ""))
+        })
 
 
-def main():
-    print("=== Building RAG index for placements (multi-CSV with year) ===")
-
-    csv_paths = glob.glob(os.path.join(DATA_DIR, "*.csv"))
-    if not csv_paths:
-        print(f"ERROR: No CSV files found in {DATA_DIR}/")
-        return
-
-    print("Found CSV files:")
-    for p in csv_paths:
-        print("  -", os.path.basename(p))
-
-    docs = []
-    texts = []
-    doc_id = 0
-
-    for path in csv_paths:
-        filename = os.path.basename(path)
-        table_name = os.path.splitext(filename)[0]              # e.g. placement_2024
-        year_from_name = extract_year_from_filename(filename)   # e.g. "2024" or None
-
-        df = pd.read_csv(path)
-        print(f"\nReading {path} (table = {table_name}, year_from_name = {year_from_name})")
-        print("Columns:", list(df.columns))
-
-        for _, row in df.iterrows():
-            # 1) Try to get year from a column first
-            year_from_row = safe_get(
-                row,
-                ["year", "Year", "YEAR", "Academic Year", "Batch"]
-            )
-
-            # 2) If not present, fall back to filename (2023/2024/2025…)
-            year_used = str(year_from_row) if pd.notna(year_from_row) else year_from_name
-
-            base_text = row_to_doc(row)
-
-            # 3) Ensure the text *always* contains "Year: XXXX" when we know it
-            if year_used:
-                text = f"Year: {year_used}\n{base_text}"
-            else:
-                text = base_text
-
-            texts.append(text)
-
-            docs.append({
-                "id": doc_id,
-                "text": text,
-                "table": table_name,
-
-                # year used in the small "Sources" box
-                "year": year_used,
-
-                # department & company if such columns exist
-                "department": safe_get(
-                    row,
-                    ["department", "Department", "Dept", "Branch", "BRANCH", "Programme"]
-                ),
-                "company": safe_get(
-                    row,
-                    ["company", "Company", "Company Name", "COMPANY", "Recruiter"]
-                ),
-            })
-            doc_id += 1
-
-    print(f"\nTotal documents (rows) indexed: {len(texts)}")
-
-    print("Creating embeddings with Gemini…")
-    vectors = embed_texts(texts)
-    print(f"Embeddings shape: {vectors.shape}")
-
-    print("Building FAISS index…")
-    index = build_faiss_index(vectors)
-
-    print("Saving index and docs…")
-    save_index(index, docs, index_dir="index")
-
-    print("✅ Index built successfully! Files saved in ./index")
+print(f"Loaded {len(all_docs)} records")
 
 
-if __name__ == "__main__":
-    main()
+# ---------------- TF-IDF EMBEDDING ----------------
+
+vectorizer = TfidfVectorizer()
+
+texts = [doc["text"] for doc in all_docs]
+
+vectors = vectorizer.fit_transform(texts)
+
+embeddings = vectors.toarray().astype("float32")
+
+
+# ---------------- CREATE FAISS INDEX ----------------
+
+dimension = embeddings.shape[1]
+
+index = faiss.IndexFlatL2(dimension)
+index.add(embeddings)
+
+print("FAISS index created")
+
+
+# ---------------- SAVE ----------------
+
+os.makedirs("index", exist_ok=True)
+
+faiss.write_index(index, "index/faiss.index")
+
+with open("index/docs.pkl", "wb") as f:
+    pickle.dump(all_docs, f)
+
+with open("index/vectorizer.pkl", "wb") as f:
+    pickle.dump(vectorizer, f)
+
+print("Index saved successfully!")
